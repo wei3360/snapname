@@ -15,6 +15,8 @@ $ snapname --dry-run ~/Desktop
 ## Features
 
 - 🔍 **On-device OCR** — uses Apple's Vision framework; nothing leaves your Mac
+- 🎮 **Game detection** — keyword rules turn game screenshots into `明日方舟_<scene>.png`; fully user-configurable
+- 🖥️ **App context** (watch mode) — non-game screenshots get the frontmost app as prefix, e.g. `Safari_<page-title>.png`, so you know what you were doing
 - 🌏 **Multilingual** — Chinese (Traditional/Simplified), Japanese, English out of the box; add more with `--lang`
 - 🧠 **Title detection** — picks the largest, most heading-like text, not just the first line
 - 👀 **Watch mode** — `snapname --watch ~/Desktop` renames every new screenshot automatically
@@ -62,6 +64,25 @@ snapname --watch ~/Desktop
 ```
 
 Tip: to run watch mode at login, add it as a Login Item or a `launchd` agent.
+
+## Game rules
+
+Create `~/.config/snapname/games.txt`, one game per line:
+
+```
+# name=keyword1,keyword2,...
+明日方舟=博士,源石,理智,羅德島,幹員
+Stardew Valley=Pelican Town,Junimo,Stardrop
+```
+
+If any keyword appears in a screenshot's OCR text, the file is named
+`<game>_<scene text>.png`. Game match takes priority over the frontmost-app prefix.
+
+## Naming priority
+
+1. **Game keyword match** → `明日方舟_費爾南-怎麼還沒有到運輸口.png`
+2. **Frontmost app** (watch mode only) → `Brave-Browser_User-Signups.png`
+3. **OCR title only** (manual runs) → `User-Signups.png`
 
 ## How it works
 

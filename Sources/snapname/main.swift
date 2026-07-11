@@ -1,9 +1,10 @@
+import AppKit
 import Foundation
 import CoreGraphics
 import ImageIO
 import Vision
 
-let version = "0.1.1"
+let version = "0.2.0"
 
 // Line-buffer stdout so watch-mode output reaches log files immediately.
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -116,6 +117,42 @@ func recognizeLines(in url: URL) throws -> [Line] {
     }
 }
 
+// MARK: - Game rules
+
+/// User-editable keyword rules: `~/.config/snapname/games.txt`, one game per line,
+/// `名稱=關鍵字1,關鍵字2,...`. If any keyword appears in the OCR text, the game
+/// name is used as the file name prefix.
+struct GameRule {
+    let name: String
+    let keywords: [String]
+}
+
+let gameRules: [GameRule] = {
+    let url = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".config/snapname/games.txt")
+    guard let content = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+    return content.split(separator: "\n").compactMap { line in
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("#"),
+              let equals = trimmed.firstIndex(of: "=") else { return nil }
+        let name = String(trimmed[..<equals]).trimmingCharacters(in: .whitespaces)
+        let keywords = trimmed[trimmed.index(after: equals)...]
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !name.isEmpty, !keywords.isEmpty else { return nil }
+        return GameRule(name: name, keywords: keywords)
+    }
+}()
+
+func matchGame(in lines: [Line]) -> String? {
+    guard !gameRules.isEmpty else { return nil }
+    let allText = lines.map(\.text).joined(separator: " ")
+    return gameRules.first { rule in
+        rule.keywords.contains { allText.contains($0) }
+    }?.name
+}
+
 // MARK: - Name generation
 
 func sanitize(_ raw: String, maxLength: Int) -> String? {
@@ -177,8 +214,9 @@ func availableDestination(directory: URL, baseName: String, ext: String) -> URL 
 }
 
 /// Returns the new file name, or nil if the file was skipped.
+/// Name priority: game keyword match > frontmost app (watch mode) > OCR title.
 @discardableResult
-func processFile(_ url: URL) -> String? {
+func processFile(_ url: URL, frontmostApp: String? = nil) -> String? {
     let lines: [Line]
     do {
         lines = try recognizeLines(in: url)
@@ -186,10 +224,21 @@ func processFile(_ url: URL) -> String? {
         print("✗ \(url.lastPathComponent): \(error.localizedDescription)")
         return nil
     }
-    guard var name = suggestName(from: lines, maxLength: options.maxLength) else {
+    var parts: [String] = []
+    if let game = matchGame(in: lines) {
+        parts.append(game)
+    } else if let app = frontmostApp, let cleanApp = sanitize(app, maxLength: 30) {
+        parts.append(cleanApp)
+    }
+    if let title = suggestName(from: lines, maxLength: options.maxLength),
+       title != parts.first {
+        parts.append(title)
+    }
+    guard !parts.isEmpty else {
         print("– \(url.lastPathComponent): no readable text, skipped")
         return nil
     }
+    var name = parts.joined(separator: "_")
     if options.datePrefix {
         let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? Date()
         name = dateFormatter.string(from: created) + "_" + name
@@ -247,12 +296,17 @@ func watchDirectory(_ directory: URL) -> Never {
         let current = Set(imageFiles(in: directory).map(\.lastPathComponent))
         let added = current.subtracting(known)
         known = current
+        // Capture the frontmost app right away — it tells us what the user
+        // was doing when the screenshot was taken.
+        let systemApps: Set<String> = ["截圖", "Screenshot", "screencaptureui", "loginwindow"]
+        var frontmostApp = NSWorkspace.shared.frontmostApplication?.localizedName
+        if let app = frontmostApp, systemApps.contains(app) { frontmostApp = nil }
         for name in added {
             // Give the screenshot process a moment to finish writing the file.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 let url = directory.appendingPathComponent(name)
                 guard FileManager.default.fileExists(atPath: url.path) else { return }
-                if let newName = processFile(url) {
+                if let newName = processFile(url, frontmostApp: frontmostApp) {
                     known.remove(name)
                     known.insert(newName)
                 }
