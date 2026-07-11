@@ -3,7 +3,10 @@ import CoreGraphics
 import ImageIO
 import Vision
 
-let version = "0.1.0"
+let version = "0.1.1"
+
+// Line-buffer stdout so watch-mode output reaches log files immediately.
+setvbuf(stdout, nil, _IOLBF, 0)
 
 // MARK: - Options
 
@@ -131,11 +134,19 @@ func sanitize(_ raw: String, maxLength: Int) -> String? {
     return cleaned.isEmpty ? nil : cleaned
 }
 
-/// Picks the most title-like text: the tallest lines (usually headings),
+/// How much a line looks like a usable title: tall text scores high,
+/// but lines made mostly of digits/punctuation (chart axes, totals) are demoted.
+func titleScore(_ line: Line) -> Double {
+    let letters = line.text.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count
+    let letterRatio = Double(letters) / Double(max(line.text.count, 1))
+    return Double(line.box.height) * (0.2 + letterRatio)
+}
+
+/// Picks the most title-like text: the tallest, wordiest lines,
 /// re-ordered top-to-bottom as they appear in the image.
 func suggestName(from lines: [Line], maxLength: Int) -> String? {
     guard !lines.isEmpty else { return nil }
-    let byHeight = lines.sorted { $0.box.height > $1.box.height }
+    let byHeight = lines.sorted { titleScore($0) > titleScore($1) }
     var picked = [byHeight[0]]
     var length = byHeight[0].text.count
     for line in byHeight.dropFirst() where length < 12 {
@@ -249,7 +260,7 @@ func watchDirectory(_ directory: URL) -> Never {
         }
     }
     source.resume()
-    print("Watching \(directory.path) — new screenshots will be renamed automatically. Ctrl-C to stop.")
+    print("Watching \(directory.path) — \(known.count) existing image(s) left untouched. Ctrl-C to stop.")
     dispatchMain()
 }
 
